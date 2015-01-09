@@ -68,7 +68,7 @@ cake dev                  # Run dev tools
 重在验证编译和配置，能得到从数据获取到页面渲染的hello world级页面即可。
 
 ### 代码重构优化
-1. 提炼通用方法
+#### 提炼通用方法
 ```coffee
 utils =
     api: (url, data, options) ->
@@ -149,7 +149,114 @@ icon($icon, $width, $height = $width)
     background: url($img_path + $icon + '.png') no-repeat 0 0
     pngfix($icon)
 ```
-2. 抽象复用结构
-3. 总结优秀实践 
-4. 配置化、工具化、自动化
-5. 与业务解构，形成独立框架 / 工具
+
+#### 抽象复用结构
+```
+Backbone.Layout.configure({
+    manage: true
+    fetchTemplate: (name) ->
+        utils.fetch_tmpl(name, @async())
+})
+
+mixins = do ->
+    fetch = (args) ->
+        def = $.Deferred()
+        done = (r...) =>
+            r = r[0] if r.length is 1
+            if @_format
+                r = @_format(r)
+            def.resolve(r)
+        fail = ->
+            def.reject()
+
+        if @_api
+            utils.api(_.merge @_api, args).done(done).fail(fail)
+
+        def.promise()
+    ->
+        @fetch = fetch
+
+mixins.call Model::
+mixins.call Collection::
+
+_.extend View::, {
+    initialize: ->
+        if @model
+            @listenTo(@model, 'change', @render)
+}
+```
+
+#### 总结优秀实践
+```
+_.extend App, {
+    create_module: (options) ->
+        $.extend(true, {
+            Models: {}
+            Views: {}
+        }, options)
+
+    init_module: (name, options) ->
+        defaults =
+            args: []
+            need_css: true
+        opts = _.merge defaults, options
+
+        deps = [
+            "coffee/module/#{name}"
+        ]
+        if opts.need_css
+            deps.push "css!styl/view/#{name}"
+
+        require deps, (mod) ->
+            mod.initialize.apply(null, opts.args)
+}
+```
+```
+define [
+    'coffee/view/channels'
+], (Views) ->
+    Module = App.create_module({
+        Views: Views
+    })
+
+    Module.Models.Main = Main = Backbone.Model.extend({
+        _api:
+            url: 'channellist'
+
+        _format: (data) ->
+            group_channels = _.groupBy data.channel_list, (c) ->
+                c.cate_order
+
+            channels = []
+            cate_order = _.sortBy(_.keys group_channels)
+
+            for cate in cate_order
+                c = group_channels[cate]
+                channels.push(_.sortBy c, (item) ->
+                    item.pv_order
+                )
+
+            {
+                cur_type: fmListModel.getCurType()
+                channels: channels
+            }
+    })
+
+    Module.initialize = ->
+        main = new Main()
+        mainView = new Views.Main({
+            model: main
+        })
+
+        App.use_layout().then ->
+            App.layout.setView('', mainView)
+            main.fetch().done (r) ->
+                main.set(r)
+
+    Module
+```
+
+#### 配置化、工具化、自动化
+例如：通过 `yeoman` 构建脚手架脚本；实现工具解决代码同步、合图等问题（ `nobone-sync` 和 `imerge` ）
+
+#### 与业务解构，形成独立框架 / 工具
