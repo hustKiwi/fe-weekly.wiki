@@ -1,3 +1,9 @@
+### 确定基础依赖
+- requirejs的AMD（异步模块依赖）
+- coffee & stylus
+- backbone & backbone layoutmanager
+- api & proxy
+
 ### 规划目录结构
 ```shell
 src_root
@@ -14,6 +20,7 @@ src_root
     ├── js/
     │   ├── main.coffee
     │   ├── core/
+    │   │   ├── cfg.coffee
     │   │   ├── backbone_init.coffee
     │   │   ├── utils.coffee
     │   ├── module/
@@ -36,3 +43,113 @@ src_root
     │   │   ├── pager.styl 
     ├── img/
 ```
+
+### 构建编译方法
+- 基于 `nobone` 构建 coffee & stylus renderer
+- 使用cake构建命令行任务
+```shell
+➜  mbox git:(new-fm) cake
+Cakefile defines the following tasks:
+
+cake setup                # Setup
+cake sync                 # Run nobone sync
+cake proxy                # Run API proxy
+cake dev                  # Run dev tools
+
+      --sync-off     Disable the nobone sync.
+      --proxy-off    Disable proxy.
+
+➜  mbox git:(new-fm) cake dev
+[2015-01-09 10:02:42] >> Listen: 8813 0ms
+[2015-01-09 10:02:43] Watched: 1990 0ms
+```
+
+### 跑通基础页面
+重在验证编译和配置，能得到从数据获取到页面渲染的hello world级页面即可。
+
+### 代码重构优化
+1. 提炼通用方法
+```coffee
+utils =
+    api: (url, data, options) ->
+        def = $.Deferred()
+        defaults =
+            api_url: '/dev/api/?tn={{method}}'
+            type: 'GET'
+            data_type: 'json'
+            processData: false
+            handle_err: (r) ->
+                console?.error(r)
+        opts = _.merge defaults, options
+
+        getUrl = (method) ->
+            return method if method.startsWith('/')
+            opts.api_url.replace('{{method}}', method)
+
+        if _.isArray(url)
+            exec = _.map(url, (url) ->
+                utils.api(url)
+            )
+            return $.when.apply(utils, exec)
+
+        if _.isObject(url)
+            options = data
+            data = url.data
+            url = url.url
+
+        data or= {}
+        data.hashcode = App.hash_code or ''
+
+        $.ajax
+            url: getUrl(url)
+            data: data or {}
+            dataType: opts.data_type
+            type: opts.type
+
+            success: (r) ->
+                if r.errorCode is 22000
+                    return def.resolve(r.data)
+
+                { status, hash_code } = r
+
+                if status is 0
+                    App.hash_code = hash_code if hash_code
+                    return def.resolve(r)
+
+                opts.handle_err(r)
+                def.reject(r)
+
+            error: ->
+                def.reject('ajax error')
+                opts.handle_err('ajax error')
+
+        def.promise()
+
+    fetch_tmpl: (name, done) ->
+        url = 'tmpl/' + name
+        def = $.Deferred()
+        JST = window.JST or= {}
+
+        done = done or def.resolve
+        if JST[url]
+            done(JST[url])
+        else
+            require [url], (tmpl) ->
+                window.JST[url] = tmpl
+                done(tmpl)
+
+        def.promise()
+```
+```stylus
+icon($icon, $width, $height = $width)
+    inline-block()
+    size($width, $height)
+    text-indent: -999em
+    overflow: hidden
+    background: url($img_path + $icon + '.png') no-repeat 0 0
+    pngfix($icon)
+```
+2. 抽象复用结构
+3. 总结优秀实践 
+4. 配置化、工具化、自动化
+5. 与业务解构，形成独立框架 / 工具
